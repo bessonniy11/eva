@@ -59,7 +59,9 @@ export function createWindowController(options: WindowControllerOptions): Window
     minHeight: COMPACT_BOUNDS.height,
     frame: false,
     show: false,
-    resizable: true,
+    // The UI has three tested layouts. Free-form resizing stretches the
+    // frameless transparent window and breaks transcript/control alignment.
+    resizable: false,
     maximizable: false,
     fullscreenable: false,
     alwaysOnTop: true,
@@ -193,18 +195,28 @@ function resizeWindow(window: BrowserWindow, requested: { width: number; height:
   const bounds = { x, y, width, height };
   const generation = ++resizeGeneration;
   try {
+    // Native Windows may reject setBounds() on non-resizable windows.
+    // Allow resizing only while applying an app-selected layout.
+    window.setResizable(true);
     commitBounds(window, bounds);
   } catch {
     // A transparent window can reject the first resize. The next turn retries.
+  } finally {
+    if (!window.isDestroyed()) window.setResizable(false);
   }
-  // Windows restores the previous size of a transparent frameless window after
-  // the resizing call returns. Repeat the bounds, then give manual resize back.
+  // Windows can restore the previous bounds of a transparent frameless window
+  // asynchronously. Retry once, then lock the window back to fixed dimensions.
   setImmediate(() => {
     if (generation !== resizeGeneration || window.isDestroyed()) return;
     try {
       const applied = window.getBounds();
       if (applied.width !== bounds.width || applied.height !== bounds.height) {
-        commitBounds(window, bounds);
+        window.setResizable(true);
+        try {
+          commitBounds(window, bounds);
+        } finally {
+          if (!window.isDestroyed()) window.setResizable(false);
+        }
       }
       window.setMinimumSize(COMPACT_BOUNDS.width, COMPACT_BOUNDS.height);
     } catch {

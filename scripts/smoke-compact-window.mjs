@@ -33,17 +33,23 @@ socket.addEventListener('open', () => socket.send(JSON.stringify({
           width: window.innerWidth, height: window.innerHeight,
           microButtons: document.querySelectorAll('.mini-widget-button').length,
           waveform: Boolean(document.querySelector('.mini-widget-wave .waveform')),
+          face: Boolean(document.querySelector('.mini-widget-wave svg.eva-face')),
+          visualizer: s.settings.visualizer,
           transcript: Boolean(document.querySelector('.mini-widget-caption')),
           classicButtons: document.querySelectorAll('.widget-controls .circle-button').length,
+          stopStatusVisible: Boolean(document.querySelector('.voice-stop-indicator, .mini-widget-stop')),
+          obsoleteJournalButton: Boolean(document.querySelector('button[title="Открыть полный журнал"]')),
           toggle: document.querySelector('button[aria-label="Компактный режим"]')?.getAttribute('aria-pressed') ?? null
         };
         observations.push(row);
         if (row.preference !== expectedPreference ||
             row.mode !== expectedMode ||
             row.width !== bounds[0] || row.height !== bounds[1] ||
+            row.stopStatusVisible || row.obsoleteJournalButton ||
             (expectedMode === 'mini' &&
-              (row.microButtons !== 3 || !row.waveform || !row.transcript)) ||
-            (expectedMode === 'standard' && row.classicButtons !== 4)) {
+              (row.microButtons !== 3 || !row.transcript ||
+                !(row.visualizer === 'face' ? row.face : row.waveform))) ||
+            (expectedMode === 'standard' && row.classicButtons !== 3)) {
           throw new Error(stage + ': unexpected compact state ' + JSON.stringify(row));
         }
         return row;
@@ -53,9 +59,29 @@ socket.addEventListener('open', () => socket.send(JSON.stringify({
         if (!target) throw new Error('Missing UI: ' + selector);
         target.click();
       };
+      const checkTextClipping = (selector) => {
+        const area = document.querySelector(selector);
+        if (!area) throw new Error('Transcript field absent: ' + selector);
+        const span = area.querySelector('span');
+        if (!span) throw new Error('Transcript span absent: ' + selector);
+        const originalText = span.textContent;
+        span.textContent = 'Очень-длинный-текст-который-должен-остаться-внутри-поля '.repeat(35);
+        const parentBounds = area.getBoundingClientRect();
+        const textBounds = span.getBoundingClientRect();
+        const style = getComputedStyle(span);
+        const passes = textBounds.left >= parentBounds.left &&
+          textBounds.right <= parentBounds.right &&
+          textBounds.top >= parentBounds.top &&
+          textBounds.bottom <= parentBounds.bottom &&
+          style.overflow === 'hidden';
+        span.textContent = originalText;
+        if (!passes) throw new Error('Transcript escapes its bounds: '+selector);
+        observations.push({stage:'Long text fits '+selector, clipped:true});
+      };
       try {
         await window.eva.updateSettings({ compact: true });
         await check('Saved compact', true, 'mini');
+        checkTextClipping('.mini-widget-caption');
         click('button[title="Настройки"]');
         const settings = await check('Expanded settings', true, 'expanded');
         if (settings.toggle !== 'true') throw new Error('Saved switch incorrectly reset when settings opened');
@@ -64,6 +90,7 @@ socket.addEventListener('open', () => socket.send(JSON.stringify({
         await delay(150); // React must commit the new toggle before Save becomes enabled
         click('.settings-actions button.primary-button'); // save via UI
         await check('Save classic widget via switch', false, 'standard');
+        checkTextClipping('.widget-transcript');
         click('button[title="Настройки"]');
         const classicSettings = await check('Expanded settings from classic widget', false, 'expanded');
         if (classicSettings.toggle !== 'false') throw new Error('Classic setting not retained');
@@ -95,8 +122,17 @@ socket.addEventListener('open', () => socket.send(JSON.stringify({
         await check('Open dialog from classic', false, 'expanded');
         click('button[title="Вернуться к виджету"]');
         await check('Return to classic from dialog', false, 'standard');
-        click('button[title="Открыть полный журнал"]');
-        await check('Open journal from classic', false, 'expanded');
+        click('button[title="Развернуть диалог"]');
+        await check('Open dialog before journal', false, 'expanded');
+        const journalLink = Array.from(document.querySelectorAll('.sidebar__link'))
+          .find(button => button.textContent?.includes('Журнал событий'));
+        if (!journalLink) throw new Error('Journal is missing from the full application');
+        journalLink.click();
+        await delay(250);
+        if (!document.querySelector('.sidebar__link.selected')?.textContent?.includes('Журнал событий')) {
+          throw new Error('The full journal navigation did not work');
+        }
+        await check('Open journal from sidebar', false, 'expanded');
         click('button[title="Вернуться к виджету"]');
         await check('Return to classic from journal', false, 'standard');
         return { ok: true, observations };

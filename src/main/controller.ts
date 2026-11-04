@@ -9,6 +9,7 @@ import type {
 } from '../shared/types';
 import { chunkText } from './audio';
 import { ConversationMemory } from './conversation';
+import { emotionFromUser } from './face-emotion';
 import { recordDiagnostic } from './diagnostics';
 import { HistoryStore, syncHistoryPersistence } from './history';
 import { RemoteServiceError } from './http';
@@ -58,6 +59,7 @@ export class EvaController {
     sttUsed: 0,
     webUsed: 0,
     transcript: '',
+    faceEmotion: 'neutral',
     voiceStopStatus: 'loading',
   };
 
@@ -177,6 +179,7 @@ export class EvaController {
 
   async sendText(rawText: unknown): Promise<void> {
     const text = validateText(rawText);
+    this.state.faceEmotion = this.state.settings.autoFaceEmotion ? emotionFromUser(text) : 'neutral';
     this.addEntry('USER', text);
     await this.runExclusive((signal) => this.respondToText(text, signal));
   }
@@ -248,6 +251,8 @@ export class EvaController {
       }
 
       this.addEntry('USER', gate.text);
+      this.state.faceEmotion = this.state.settings.autoFaceEmotion
+        ? emotionFromUser(gate.text) : 'neutral';
       await this.respondToText(gate.text, signal, secrets, true);
     });
   }
@@ -275,6 +280,8 @@ export class EvaController {
     }
     this.state.error = undefined;
     this.state.phase = this.state.listening ? 'ready' : 'paused';
+    this.state.speechText = undefined;
+    this.state.faceEmotion = 'neutral';
     this.publish();
   }
 
@@ -286,6 +293,8 @@ export class EvaController {
     this.wakeGate.armFollowup(this.state.settings.followupSeconds);
     this.state.error = undefined;
     this.state.phase = this.state.listening ? 'ready' : 'paused';
+    this.state.speechText = undefined;
+    this.state.faceEmotion = 'neutral';
     this.addEntry('INTERRUPT',
       mode === 'named' ? `Услышала «${this.state.settings.wakeWord}, стоп». Ответ прерван.`
         : 'Услышала «Стоп». Ответ прерван.');
@@ -356,6 +365,7 @@ export class EvaController {
       const secrets = providedSecrets ?? (await this.requireSecrets());
       if (signal.aborted) throw abortFromSignal(signal);
       this.addEntry('BOT', localAnswer);
+      this.state.faceEmotion = 'neutral';
       await this.speakText(localAnswer, secrets, signal);
       if (!this.conversation.commitCompleted(text, localAnswer, signal)) throw abortFromSignal(signal);
       if (armFollowupAfterPlayback) this.wakeGate.armFollowup(this.state.settings.followupSeconds);
@@ -391,10 +401,14 @@ export class EvaController {
         city: this.state.settings.city,
         enableWebSearch: wantsFreshWeb,
         history: this.conversation.messages(),
+        includeFaceEmotion: this.state.settings.visualizer === 'face' &&
+          this.state.settings.autoFaceEmotion,
       },
       signal,
     );
     if (signal.aborted) throw abortFromSignal(signal);
+    this.state.faceEmotion = this.state.settings.autoFaceEmotion
+      ? response.emotion ?? 'neutral' : 'neutral';
 
     for (const source of response.sources) {
       console.info(`[EVA] Web source: ${source}`);
@@ -435,9 +449,14 @@ export class EvaController {
               settings.voiceSpeed,
               signal,
             );
+      if (signal.aborted) throw abortFromSignal(signal);
+      this.state.speechText = chunk;
+      this.publish();
       await this.playback.play(wav, signal);
       recordDiagnostic('playback-complete', { phase: this.state.phase });
     }
+    this.state.speechText = undefined;
+    this.publish();
   }
 
   private async requireSecrets(): Promise<SecretValues> {
@@ -492,6 +511,7 @@ export class EvaController {
       }
     } finally {
       if (epoch === this.operationEpoch) {
+        this.state.speechText = undefined;
         recordDiagnostic('request-finalized', { phase: this.state.phase });
         this.state.busy = this.flight.busy;
         this.publish();

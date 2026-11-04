@@ -1,5 +1,9 @@
 export type Phase = 'paused' | 'ready' | 'hearing' | 'transcribing' | 'thinking' | 'searching' | 'speaking' | 'error';
 export type WindowMode = 'mini' | 'standard' | 'expanded';
+export type FaceEmotion =
+  | 'neutral' | 'listening' | 'thinking' | 'happy' | 'laugh'
+  | 'irony' | 'skeptic' | 'surprise' | 'shock' | 'angry'
+  | 'annoyed' | 'sad' | 'fear' | 'shy' | 'tired' | 'curious';
 export type EntryKind = 'USER' | 'BOT' | 'STATUS' | 'HEARING' | 'STT' | 'THINK' | 'WEB' | 'SOURCE' | 'READY' | 'ERROR' | 'SKIP' | 'INTERRUPT' | 'OK' | 'WORK';
 export interface LogEntry {
   id: string;
@@ -28,6 +32,8 @@ export interface Settings {
   speakerDeviceId: string;
   micThreshold: number;
   voiceInterruptEnabled: boolean;
+  visualizer: 'equalizer' | 'face';
+  autoFaceEmotion: boolean;
   persona: string;
   alwaysOnTop: boolean;
   compact: boolean;
@@ -47,6 +53,8 @@ export interface AppSnapshot {
   sttUsed: number;
   webUsed: number;
   transcript: string;
+  faceEmotion: FaceEmotion;
+  speechText?: string;
   voiceStopStatus?: 'off' | 'loading' | 'ready' | 'unavailable';
   error?: string;
 }

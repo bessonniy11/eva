@@ -6,15 +6,18 @@ import { describe, expect, it, vi } from 'vitest';
 import { chunkText, pcmS16LeToWav } from '../audio';
 import { ConversationMemory } from '../conversation';
 import { EvaController } from '../controller';
+import { FACE_EMOTIONS, emotionFromUser, parseEmotionAnswer } from '../face-emotion';
 import { HistoryStore, syncHistoryPersistence } from '../history';
 import { fetchWithTimeout, isConnectFailure } from '../http';
 import { answerLocalDateTime } from '../local-intents';
 import {
   buildAssistantRequestPayload,
+  createAssistantResponse,
   extractSourceUrls,
   hasWebSearchCall,
   shouldUseWebSearch,
 } from '../openai';
+import { FACE_LABELS, FACE_PRESETS, faceMoodForPhase, speechVisemes } from '../../renderer/face-model';
 import { SingleFlight } from '../operation';
 import { isAllowedMicrophoneCheck, isAllowedMicrophoneRequest } from '../permissions';
 import { PlaybackCoordinator, PlaybackFailure, playbackDeadlineMs } from '../playback';
@@ -29,6 +32,84 @@ import type { WindowMode } from '../../shared/types';
 import { WakeGate } from '../wake';
 
 describe('backend primitives', () => {
+  it('provides all 16 numeric facial expressions without images', () => {
+    expect(FACE_EMOTIONS).toHaveLength(16);
+    expect(Object.keys(FACE_LABELS).sort()).toEqual([...FACE_EMOTIONS].sort());
+    expect(Object.keys(FACE_PRESETS).sort()).toEqual([...FACE_EMOTIONS].sort());
+    for (const expression of Object.values(FACE_PRESETS)) {
+      expect(Object.values(expression).every(Number.isFinite)).toBe(true);
+    }
+    expect(faceMoodForPhase('thinking', 'shock', true)).toBe('shock');
+    expect(faceMoodForPhase('thinking', 'happy', true)).toBe('thinking');
+    expect(faceMoodForPhase('speaking', 'irony', true)).toBe('irony');
+    expect(faceMoodForPhase('speaking', 'irony', false)).toBe('neutral');
+    expect(faceMoodForPhase('hearing', 'angry', true)).toBe('listening');
+  });
+
+  it('keeps pupils and eyes visible in happy and laughing expressions', () => {
+    for (const name of ['happy', 'laugh'] as const) {
+      const pose = FACE_PRESETS[name];
+      // The pupil-opacity calculation hides eyes with low openness, and
+      // pupil:0 previously removed the iris entirely.
+      expect(pose.eyeL).toBeGreaterThanOrEqual(.5);
+      expect(pose.eyeR).toBeGreaterThanOrEqual(.5);
+      expect(pose.pupil).toBeGreaterThanOrEqual(.9);
+      expect(Math.min(1, Math.max(0, (pose.eyeL - .14) * 1.55))).toBeGreaterThan(.6);
+    }
+    expect(FACE_PRESETS.happy.smile).toBeGreaterThan(.8);
+    expect(FACE_PRESETS.laugh.mouthOpen).toBeGreaterThan(10);
+  });
+
+  it('maps Russian text to mouth forms and never produces invalid visemes', () => {
+    const phonemes = speechVisemes('Привет, как дела? Вот это да!');
+    expect(phonemes.length).toBeGreaterThan(20);
+    expect(phonemes.some(item => item.shape === 'closed')).toBe(true);
+    expect(phonemes.some(item => item.shape === 'a')).toBe(true);
+    expect(phonemes.some(item => item.shape === 'o')).toBe(true);
+    expect(phonemes.at(-1)?.shape).toBe('rest');
+    expect(speechVisemes('12345')).toEqual([{ shape: 'rest', duration: 160 }]);
+  });
+
+  it('uses a strict model face tag and never passes it through to the spoken reply', () => {
+    expect(parseEmotionAnswer('[emotion:happy] Привет!')).toEqual({
+      emotion: 'happy', text: 'Привет!',
+    });
+    expect(parseEmotionAnswer('\n[emotion:surprise]\nНичего себе!')).toEqual({
+      emotion: 'surprise', text: 'Ничего себе!',
+    });
+    expect(parseEmotionAnswer('[emotion:malware] Слова')).toEqual({
+      emotion: null, text: '[emotion:malware] Слова',
+    });
+    expect(parseEmotionAnswer('[emotion:sad]')).toEqual({
+      emotion: null, text: '[emotion:sad]',
+    });
+    expect(emotionFromUser('Мне страшно')).toBe('fear');
+    expect(emotionFromUser('Расскажи анекдот')).toBe('happy');
+  });
+
+  it('requests emotional metadata in the same GPT response, not another API call', async () => {
+    const options = {
+      persona: 'Ты Ева', model: 'gpt-5-mini', reasoningEffort: 'low' as const,
+      timezone: 'Europe/Sofia', city: 'София', enableWebSearch: false,
+      includeFaceEmotion: true,
+    };
+    const payload = buildAssistantRequestPayload('Привет', options);
+    expect(payload.instructions).toContain('[emotion:neutral]');
+    const mocked = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ output_text: '[emotion:irony] Ну привет!' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    );
+    try {
+      const response = await createAssistantResponse('test-key', 'Привет', options);
+      expect(response.text).toBe('Ну привет!');
+      expect(response.emotion).toBe('irony');
+      expect(mocked).toHaveBeenCalledTimes(1);
+      const requested = JSON.parse(String(mocked.mock.calls[0][1]?.body));
+      expect(requested.instructions).toContain('irony, skeptic, surprise');
+    } finally {
+      mocked.mockRestore();
+    }
+  });
   it('temporary expansion leaves the saved compact preference enabled', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'eva-window-mode-'));
     try {

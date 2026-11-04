@@ -31,6 +31,8 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   speakerDeviceId: '',
   micThreshold: 0.028,
   voiceInterruptEnabled: true,
+  visualizer: 'face',
+  autoFaceEmotion: true,
   persona: 'Ты — Ева, остроумная ИИ-подруга. Отвечай в женском роде, естественно, тепло и с лёгкой иронией.',
   alwaysOnTop: true,
   compact: true,
@@ -157,6 +159,15 @@ export function validateSettingsPatch(value: unknown): Partial<Settings> {
         break;
       case 'voiceInterruptEnabled':
         result.voiceInterruptEnabled = booleanValue(rawValue, 'voiceInterruptEnabled');
+        break;
+      case 'visualizer':
+        if (rawValue !== 'equalizer' && rawValue !== 'face') {
+          throw new Error('visualizer must be equalizer or face');
+        }
+        result.visualizer = rawValue;
+        break;
+      case 'autoFaceEmotion':
+        result.autoFaceEmotion = booleanValue(rawValue, 'autoFaceEmotion');
         break;
       case 'persona':
         result.persona = boundedText(rawValue, 'persona', 1, 8_000);

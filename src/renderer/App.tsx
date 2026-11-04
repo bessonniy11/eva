@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity, ArrowUpRight, AudioLines, Check, ChevronDown, CircleHelp,
-  Clock3, ExternalLink, Eye, EyeOff, Globe2, KeyRound, ListFilter, Maximize2,
+  Clock3, ExternalLink, Eye, EyeOff, Globe2, KeyRound, ListFilter,
   MessageCircle, Mic, MicOff, Minus, Pin, PinOff,
   Send, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Square, Trash2, Volume2,
   WandSparkles, X
 } from 'lucide-react';
-import type { AppSnapshot, EntryKind, LogEntry, Phase, SecretStatus, Settings } from '../shared/types';
+import type { AppSnapshot, EntryKind, FaceEmotion, LogEntry, Phase, SecretStatus, Settings } from '../shared/types';
 import { useMicrophone } from './useMicrophone';
+import { EvaFace } from './EvaFace';
+import { FACE_LABELS } from './face-model';
 import { alternativeMicrophone, incompatibleBluetoothAudioRoute } from './audioRouting';
 import { changedSettings } from './settingsDiff';
 
@@ -22,6 +24,7 @@ const sampleSettings: Settings = {
   voiceSpeed: 1, volume: 0.8, micDeviceId: '', speakerDeviceId: '',
   micThreshold: 0.028,
   voiceInterruptEnabled: true,
+  visualizer: 'face', autoFaceEmotion: true,
   persona: 'Ты — Ева, остроумная ИИ-подруга. Отвечай в женском роде, естественно, тепло и с лёгкой иронией.',
   alwaysOnTop: true, compact: true, startOnLogin: false, saveTranscripts: true
 };
@@ -30,7 +33,7 @@ const preview: AppSnapshot = {
   settings: sampleSettings, secrets: { openai: false, yandex: false },
   windowMode: sampleSettings.compact ? 'mini' : 'standard',
   phase: 'ready', listening: false, busy: false, entries: [],
-  sttUsed: 0, webUsed: 0, transcript: ''
+  sttUsed: 0, webUsed: 0, transcript: '', faceEmotion: 'neutral'
 };
 
 const stateMap: Record<Phase, { text: string; desc: string }> = {
@@ -86,6 +89,20 @@ function Waveform({ level, phase, compact = false, mini = false }: {
       ))}
     </div>
   );
+}
+
+function Visualizer({ state, level, talking, mini = false, compact = false }: {
+  state: AppSnapshot; level: number; talking: boolean; mini?: boolean; compact?: boolean;
+}) {
+  if (state.settings.visualizer === 'equalizer') {
+    return <Waveform level={level} phase={state.phase} mini={mini} compact={compact}/>;
+  }
+  return <div className={`face-visualizer ${mini ? 'face-visualizer--mini' :
+    compact ? 'face-visualizer--standard' : 'face-visualizer--header'}`}>
+    <EvaFace emotion={state.faceEmotion} phase={state.phase}
+      talking={talking} speechText={state.speechText}
+      automatic={state.settings.autoFaceEmotion} mini={mini}/>
+  </div>;
 }
 
 function CircleButton({
@@ -193,6 +210,8 @@ function SettingsView({
   const [draft, setDraft] = useState<Settings>(settings);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [previewMood, setPreviewMood] = useState<FaceEmotion>('irony');
+  const [previewTalking, setPreviewTalking] = useState(false);
   const [apiKeys, setApiKeys] = useState({ openai: '', yandex: '' });
   const [showKeys, setShowKeys] = useState(false);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
@@ -287,6 +306,42 @@ function SettingsView({
             <SettingRow title="Запуск вместе с Windows">
               <Toggle checked={draft.startOnLogin} onChange={v => edit('startOnLogin', v)} label="Автозапуск"/>
             </SettingRow>
+          </FormSection>
+          <FormSection title="Визуализация Евы" subtitle="Эквалайзер или живое лицо" icon={AudioLines}>
+            <SettingRow title="Что отображать" description="В мини-виджете, обычном окне и шапке диалога">
+              <SelectField value={draft.visualizer}
+                onChange={value => edit('visualizer', value as Settings['visualizer'])}
+                values={[
+                  { value: 'equalizer', label: 'Эквалайзер' },
+                  { value: 'face', label: 'Лицо' },
+                ]}/>
+            </SettingRow>
+            {draft.visualizer === 'face' ? <>
+              <SettingRow title="Эмоции по смыслу разговора"
+                description="GPT выбирает одну из 16 эмоций вместе с ответом">
+                <Toggle checked={draft.autoFaceEmotion}
+                  onChange={value => edit('autoFaceEmotion', value)}
+                  label="Автоматически выбирать эмоции"/>
+              </SettingRow>
+              <div className="settings-face-preview">
+                <EvaFace emotion={previewMood} phase="ready"
+                  talking={previewTalking}
+                  speechText="О, вот это действительно интересно! Ну расскажи ещё."/>
+              </div>
+              <SettingRow title="Проверить эмоцию">
+                <SelectField value={previewMood}
+                  onChange={value => setPreviewMood(value as FaceEmotion)}
+                  values={Object.entries(FACE_LABELS).map(([value, label]) => ({ value, label }))}/>
+              </SettingRow>
+              <button type="button" className="mini-action"
+                onClick={() => setPreviewTalking(value => !value)}>
+                {previewTalking ? 'Остановить движение губ' : 'Проверить движение губ'}
+              </button>
+              <p className="setting-note">Лицо моргает, переводит взгляд, меняет веки
+                и плавно двигает губами. GPT передаёт только внутреннюю метку эмоции
+                вместе с ответом — без дополнительного запроса. Это декоративная
+                мимика персонажа, а не настоящие чувства.</p>
+            </> : null}
           </FormSection>
           <FormSection title="Конфиденциальность" subtitle="Управление локальной историей" icon={ShieldCheck}>
             <SettingRow title="Сохранять тексты диалогов" description="История сохраняется только на этом компьютере">
@@ -472,6 +527,7 @@ export default function App() {
   const [error, setError] = useState('');
   const [dismissedBackendError, setDismissedBackendError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState(false);
+  const [talking, setTalking] = useState(false);
   const audio = useRef<HTMLAudioElement | null>(null);
   const audioUrl = useRef<string | null>(null);
   const snapshotRef = useRef<AppSnapshot | null>(null);
@@ -493,11 +549,6 @@ export default function App() {
     : permission === 'denied' ? 'Нет доступа'
     : permission === 'granted' ? 'Активна'
     : 'Подключаю';
-  const stopRecognizerLabel = !state.settings.voiceInterruptEnabled ? ''
-    : state.voiceStopStatus === 'ready' ? '«Стоп» готов'
-    : state.voiceStopStatus === 'loading' ? 'Загружаю голосовую остановку…'
-    : state.voiceStopStatus === 'unavailable' ? 'Голосовой «Стоп» недоступен'
-    : 'Голосовой «Стоп» не запущен';
 
   useEffect(() => {
     if (!window.eva) {
@@ -514,6 +565,7 @@ export default function App() {
   useEffect(() => {
     if (!window.eva) return;
     const cleanupAudio = () => {
+      setTalking(false);
       const current = audio.current;
       const url = audioUrl.current;
       // Detach first: removing the source can emit a late MEDIA_ERR_SRC_NOT_SUPPORTED
@@ -561,6 +613,7 @@ export default function App() {
           setError('Ошибка звукового устройства или воспроизведения.');
         };
         await player.play();
+        if (audio.current === player) setTalking(true);
       } catch (reason) {
         if (player && audio.current !== player) return; // canceled: not an error
         cleanupAudio();
@@ -626,7 +679,7 @@ export default function App() {
       <main className="mini-widget-main">
         <div className="mini-widget-row">
           <div className="mini-widget-wave" title={status.desc}>
-            <Waveform level={level} phase={phase} mini/>
+            <Visualizer state={state} level={level} talking={talking} mini/>
           </div>
           <div className="mini-widget-buttons no-drag">
             <button type="button" className={`mini-widget-button ${state.listening ? 'mini-widget-button--active' : ''}`}
@@ -646,11 +699,10 @@ export default function App() {
           </div>
         </div>
         <div className="mini-widget-caption" title={state.transcript || status.desc}>
-          {phase === 'error' && state.error ? state.error :
-            state.transcript || (phase === 'ready' ? `Скажи «${state.settings.wakeWord}, привет!»` : status.desc)}
-          {state.listening && state.settings.voiceInterruptEnabled ?
-            <span className={`mini-widget-stop ${state.voiceStopStatus === 'ready' ? 'mini-widget-stop--ready' : ''}`}
-              title={stopRecognizerLabel} aria-label={stopRecognizerLabel}/> : null}
+          <span className="mini-widget-caption__text">
+            {phase === 'error' && state.error ? state.error :
+              state.transcript || (phase === 'ready' ? `Скажи «${state.settings.wakeWord}, привет!»` : status.desc)}
+          </span>
         </div>
       </main>
     </> : state.windowMode === 'standard' ? <>
@@ -672,15 +724,13 @@ export default function App() {
         </div>
       </header>
       <main className="widget-main">
-        <Waveform level={level} phase={phase} compact/>
+        <Visualizer state={state} level={level} talking={talking} compact/>
         <span className={`state-pill state-pill--${phase}`}><span/>{status.text}</span>
-        {state.settings.voiceInterruptEnabled && state.listening ?
-          <span className={`voice-stop-indicator voice-stop-indicator--${state.voiceStopStatus || 'loading'}`}
-            title="Статус локального распознавателя команд остановки"
-            aria-live="polite">{stopRecognizerLabel}</span> : null}
         <div className="widget-transcript" title={state.transcript || status.desc}>
-          {phase === 'error' && state.error ? state.error
-            : state.transcript || (phase === 'ready' ? `Скажи «${state.settings.wakeWord}, привет!»` : status.desc)}
+          <span className="widget-transcript__text">
+            {phase === 'error' && state.error ? state.error
+              : state.transcript || (phase === 'ready' ? `Скажи «${state.settings.wakeWord}, привет!»` : status.desc)}
+          </span>
         </div>
       </main>
       <footer className="widget-controls">
@@ -691,14 +741,13 @@ export default function App() {
         <CircleButton title="Остановить ответ" onClick={stop} danger
           disabled={!state.busy && phase !== 'speaking'}><Square size={17} fill="currentColor"/></CircleButton>
         <CircleButton title="Развернуть диалог" onClick={() => expand('dialog')}><MessageCircle size={19}/></CircleButton>
-        <CircleButton title="Открыть полный журнал" onClick={() => expand('log')}><Maximize2 size={19}/></CircleButton>
       </footer>
     </> : <>
       <header className="expanded-header drag-region">
         <div className="expanded-header__identity"><span className="brand-mark"><AudioLines size={20}/></span>
           <strong>Ева</strong><span className="expanded-header__divider"/>
           <span className="expanded-header__subtitle">Голосовой ассистент</span></div>
-        <div className="expanded-header__status"><Waveform level={level} phase={phase}/><span className={`state-pill state-pill--${phase}`}><span/>{status.text}</span></div>
+        <div className="expanded-header__status"><Visualizer state={state} level={level} talking={talking}/><span className={`state-pill state-pill--${phase}`}><span/>{status.text}</span></div>
         <div className="expanded-header__controls no-drag">
           <button className="topbar-button" title="Поверх всех окон" onClick={() => void action(() => window.eva.setAlwaysOnTop(!state.settings.alwaysOnTop))}>
             {state.settings.alwaysOnTop ? <Pin size={17}/> : <PinOff size={17}/>}</button>
@@ -723,7 +772,7 @@ export default function App() {
             <div><span>Веб-поиск</span><strong>{state.webUsed}/{state.settings.webDailyLimit}</strong></div>
             <div className="progress-track"><span style={{ width: `${Math.min(100, state.webUsed / Math.max(1, state.settings.webDailyLimit) * 100)}%` }}/></div>
           </div>
-          <div className="sidebar__copyright">ЕВА • WINDOWS <span>v0.2.7</span></div>
+          <div className="sidebar__copyright">ЕВА • WINDOWS <span>v0.3.2</span></div>
         </aside>
         {page === 'settings' ? <SettingsView settings={state.settings} secrets={state.secrets}
           onSave={updateSettings} onSecret={mutateSecret} onDeleteSecret={removeSecret}

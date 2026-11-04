@@ -1,10 +1,13 @@
 import { ensureOk, fetchWithTimeout } from './http';
 import type { ConversationMessage } from './conversation';
+import { EMOTION_INSTRUCTIONS, parseEmotionAnswer } from './face-emotion';
+import type { FaceEmotion } from '../shared/types';
 
 const OPENAI_BASE_URL = 'https://api.openai.com/v1';
 
 export interface OpenAiResponseResult {
   text: string;
+  emotion: FaceEmotion | null;
   sources: string[];
   usedWebSearch: boolean;
 }
@@ -17,6 +20,7 @@ export interface AssistantRequestOptions {
   city: string;
   enableWebSearch: boolean;
   history?: readonly ConversationMessage[];
+  includeFaceEmotion?: boolean;
 }
 
 export async function transcribeWav(
@@ -81,10 +85,15 @@ export async function createAssistantResponse(
   );
   await ensureOk(response, 'OpenAI Responses');
   const data = (await response.json()) as unknown;
-  const text = extractResponseText(data);
+  const rawText = extractResponseText(data);
+  const result = options.includeFaceEmotion
+    ? parseEmotionAnswer(rawText)
+    : { text: rawText, emotion: null };
+  const text = result.text;
   if (!text) throw new Error('OpenAI response contained no assistant text');
   const usedWebSearch = hasWebSearchCall(data);
-  return { text, sources: usedWebSearch ? extractSourceUrls(data) : [], usedWebSearch };
+  return { text, emotion: options.includeFaceEmotion ? result.emotion : null,
+    sources: usedWebSearch ? extractSourceUrls(data) : [], usedWebSearch };
 }
 
 export function buildAssistantRequestPayload(
@@ -96,6 +105,7 @@ export function buildAssistantRequestPayload(
     .join('\n\n'),
 ): Record<string, unknown> {
   const history = sanitizeHistory(options.history);
+  if (options.includeFaceEmotion) instructions += '\n\n' + EMOTION_INSTRUCTIONS;
   const payload: Record<string, unknown> = {
     model: options.model,
     instructions,
