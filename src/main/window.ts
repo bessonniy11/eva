@@ -8,9 +8,20 @@ import {
   type NativeImage,
 } from 'electron';
 import { isAllowedMicrophoneCheck, isAllowedMicrophoneRequest } from './permissions';
+import type { WindowMode } from '../shared/types';
 
-export const COMPACT_BOUNDS = Object.freeze({ width: 390, height: 300 });
+// A true desktop mini-widget, not a scaled-down version of the full dialog.
+export const COMPACT_BOUNDS = Object.freeze({ width: 320, height: 128 });
+export const STANDARD_BOUNDS = Object.freeze({ width: 390, height: 300 });
 export const EXPANDED_BOUNDS = Object.freeze({ width: 1100, height: 720 });
+
+export function boundsForWindowMode(mode: WindowMode): { width: number; height: number } {
+  switch (mode) {
+    case 'mini': return COMPACT_BOUNDS;
+    case 'standard': return STANDARD_BOUNDS;
+    case 'expanded': return EXPANDED_BOUNDS;
+  }
+}
 
 const ICON_SVG = `
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
@@ -28,7 +39,7 @@ const ICON_SVG = `
 export interface WindowController {
   window: BrowserWindow;
   icon: NativeImage;
-  setCompact(compact: boolean): void;
+  setWindowMode(mode: WindowMode): void;
   setAlwaysOnTop(value: boolean): void;
   show(): void;
   hide(): void;
@@ -85,8 +96,8 @@ export function createWindowController(options: WindowControllerOptions): Window
   return {
     window,
     icon,
-    setCompact(compact: boolean) {
-      resizeWindow(window, compact ? COMPACT_BOUNDS : EXPANDED_BOUNDS);
+    setWindowMode(mode: WindowMode) {
+      resizeWindow(window, boundsForWindowMode(mode));
     },
     setAlwaysOnTop(value: boolean) {
       window.setAlwaysOnTop(value, 'floating');

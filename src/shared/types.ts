@@ -1,4 +1,5 @@
 export type Phase = 'paused' | 'ready' | 'hearing' | 'transcribing' | 'thinking' | 'searching' | 'speaking' | 'error';
+export type WindowMode = 'mini' | 'standard' | 'expanded';
 export type EntryKind = 'USER' | 'BOT' | 'STATUS' | 'HEARING' | 'STT' | 'THINK' | 'WEB' | 'SOURCE' | 'READY' | 'ERROR' | 'SKIP' | 'INTERRUPT' | 'OK' | 'WORK';
 export interface LogEntry {
   id: string;
@@ -36,6 +37,8 @@ export interface Settings {
 export interface SecretStatus { openai: boolean; yandex: boolean; }
 export interface AppSnapshot {
   settings: Settings;
+  /** Current native layout, distinct from saved settings.compact preference. */
+  windowMode: WindowMode;
   secrets: SecretStatus;
   phase: Phase;
   listening: boolean;

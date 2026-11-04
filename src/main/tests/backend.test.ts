@@ -21,12 +21,93 @@ import { PlaybackCoordinator, PlaybackFailure, playbackDeadlineMs } from '../pla
 import { isMicrophonePermissionDenied } from '../../renderer/useMicrophone';
 import { toStopPcm } from '../../renderer/useMicrophone';
 import { QuotaExceededError, QuotaStore } from '../quota';
-import { DEFAULT_SETTINGS, validateSettingsPatch } from '../settings';
+import { DEFAULT_SETTINGS, SettingsStore, validateSettingsPatch } from '../settings';
 import { voiceStopWorkingDirectory } from '../voice-stop';
 import { alternativeMicrophone, incompatibleBluetoothAudioRoute } from '../../renderer/audioRouting';
+import { changedSettings } from '../../renderer/settingsDiff';
+import type { WindowMode } from '../../shared/types';
 import { WakeGate } from '../wake';
 
 describe('backend primitives', () => {
+  it('temporary expansion leaves the saved compact preference enabled', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'eva-window-mode-'));
+    try {
+      const store = new SettingsStore(join(dir, 'settings.json'));
+      await store.update({ compact: true });
+      const sizes: WindowMode[] = [];
+      const controller = new EvaController({
+        settingsStore: store,
+        secretStore: { load: async () => ({}) } as never,
+        historyStore: {
+          load: async () => ({ entries: [], transcript: '' }),
+          save: async () => undefined,
+          clear: async () => undefined,
+        } as never,
+        quotaStore: {
+          setLimits: () => undefined,
+          snapshot: async () => ({ sttUsed: 0, webUsed: 0 }),
+        } as never,
+        emitSnapshot: () => undefined,
+        emitPlayback: () => undefined,
+        emitStopPlayback: () => undefined,
+        setWindowMode: mode => { sizes.push(mode); },
+        setAlwaysOnTop: () => undefined,
+        setStartOnLogin: () => undefined,
+      });
+      await controller.initialize();
+      expect(sizes.at(-1)).toBe('mini');
+      expect(controller.getSnapshot().windowMode).toBe('mini');
+
+      await controller.setCompact(false); // open Settings from the widget
+      expect(controller.getSnapshot().windowMode).toBe('expanded');
+      expect(controller.getSnapshot().settings.compact).toBe(true);
+      expect((await store.get()).compact).toBe(true);
+      expect(sizes.at(-1)).toBe('expanded');
+
+      await controller.updateSettings({ city: 'Тестовый город' });
+      expect(controller.getSnapshot().windowMode).toBe('expanded');
+      expect((await store.get()).compact).toBe(true);
+      expect(sizes.at(-1)).toBe('expanded'); // unrelated edits must not resize
+
+      await controller.setCompact(true);
+      expect(controller.getSnapshot().windowMode).toBe('mini');
+      expect((await store.get()).compact).toBe(true);
+      expect(sizes.at(-1)).toBe('mini');
+
+      await controller.setCompact(false);
+      await controller.updateSettings({ compact: true });
+      expect(controller.getSnapshot().windowMode).toBe('mini');
+      expect(sizes.at(-1)).toBe('mini');
+      // Disable compact mode: the ORIGINAL 390x300 widget must reappear,
+      // without affecting the distinct expanded 1100x720 settings layout.
+      await controller.setCompact(false);
+      await controller.updateSettings({ compact: false });
+      expect(controller.getSnapshot().windowMode).toBe('standard');
+      expect(controller.getSnapshot().settings.compact).toBe(false);
+      expect(sizes.at(-1)).toBe('standard');
+      expect((await store.get()).compact).toBe(false);
+      await controller.setCompact(false);
+      expect(controller.getSnapshot().windowMode).toBe('expanded');
+      await controller.setCompact(true);
+      expect(controller.getSnapshot().windowMode).toBe('standard');
+      expect(sizes.at(-1)).toBe('standard');
+      // Reenable mini mode and confirm the smaller layout is restored.
+      await controller.updateSettings({ compact: true });
+      expect(controller.getSnapshot().windowMode).toBe('mini');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('only changed fields are submitted by the settings form', () => {
+    const initial = { ...DEFAULT_SETTINGS, compact: true };
+    expect(changedSettings(initial, { ...initial, city: 'София' }))
+      .toEqual({ city: 'София' });
+    expect(changedSettings(initial, { ...initial, compact: false }))
+      .toEqual({ compact: false });
+    expect(changedSettings(initial, { ...initial })).toEqual({});
+  });
+
   it('detects Soundcore Hands-Free mic and Stereo output conflict, then suggests a separate mic', () => {
     const devices = [
       {kind: 'audioinput', deviceId: 'default', label: 'Default - Микрофон (Logitech Webcam C930e) (046d:0843)'},
@@ -67,7 +148,7 @@ describe('backend primitives', () => {
       emitSnapshot: () => undefined,
       emitPlayback: () => undefined,
       emitStopPlayback: () => undefined,
-      setCompact: () => undefined,
+      setWindowMode: () => undefined,
       setAlwaysOnTop: () => undefined,
       setStartOnLogin: () => undefined,
     });
@@ -106,7 +187,7 @@ describe('backend primitives', () => {
       emitSnapshot: () => undefined,
       emitPlayback: () => undefined,
       emitStopPlayback: () => undefined,
-      setCompact: () => undefined,
+      setWindowMode: () => undefined,
       setAlwaysOnTop: () => undefined,
       setStartOnLogin: () => undefined,
     });

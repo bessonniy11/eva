@@ -9,6 +9,7 @@ import {
 import type { AppSnapshot, EntryKind, LogEntry, Phase, SecretStatus, Settings } from '../shared/types';
 import { useMicrophone } from './useMicrophone';
 import { alternativeMicrophone, incompatibleBluetoothAudioRoute } from './audioRouting';
+import { changedSettings } from './settingsDiff';
 
 type Page = 'dialog' | 'log' | 'settings';
 type SettingsTab = 'general' | 'voice' | 'persona' | 'internet' | 'secrets' | 'commands';
@@ -27,6 +28,7 @@ const sampleSettings: Settings = {
 
 const preview: AppSnapshot = {
   settings: sampleSettings, secrets: { openai: false, yandex: false },
+  windowMode: sampleSettings.compact ? 'mini' : 'standard',
   phase: 'ready', listening: false, busy: false, entries: [],
   sttUsed: 0, webUsed: 0, transcript: ''
 };
@@ -59,21 +61,23 @@ function timeStamp(time: number) {
   return new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(time));
 }
 
-function Waveform({ level, phase, compact = false }: { level: number; phase: Phase; compact?: boolean }) {
-  const bars = useMemo(() => Array.from({ length: compact ? 23 : 29 }, (_, i) => {
-    const middle = (compact ? 22 : 28) / 2;
+function Waveform({ level, phase, compact = false, mini = false }: {
+  level: number; phase: Phase; compact?: boolean; mini?: boolean;
+}) {
+  const bars = useMemo(() => Array.from({ length: mini ? 17 : compact ? 23 : 29 }, (_, i) => {
+    const middle = (mini ? 16 : compact ? 22 : 28) / 2;
     const distance = Math.abs(i - middle) / middle;
     return 0.18 + (1 - distance) * (0.42 + (Math.sin(i * 1.91) + 1) * 0.19);
-  }), [compact]);
+  }), [compact, mini]);
   const active = phase !== 'paused' && phase !== 'error';
   return (
-    <div className={`waveform ${active ? 'waveform--active' : ''} waveform--${phase} ${compact ? 'waveform--compact' : ''}`} aria-hidden="true">
+    <div className={`waveform ${active ? 'waveform--active' : ''} waveform--${phase} ${mini ? 'waveform--mini' : compact ? 'waveform--compact' : ''}`} aria-hidden="true">
       {bars.map((height, index) => (
         <span
           key={index}
           className="waveform__bar"
           style={{
-            height: `${Math.round(9 + height * 42 + level * 17)}px`,
+            height: `${Math.round(mini ? 5 + height * 25 + level * 11 : 9 + height * 42 + level * 17)}px`,
             opacity: active ? 0.56 + height * 0.4 : 0.3,
             animationDelay: `${index * -47}ms`,
             animationDuration: `${720 + (index % 6) * 110}ms`
@@ -209,10 +213,24 @@ function SettingsView({
   const save = async () => {
     setSaving(true);
     try {
-      await onSave(draft);
+      const patch = changedSettings(settings, draft);
+      if (Object.keys(patch).length) await onSave(patch);
       setDirty(false);
     } catch (reason) {
       onError(reason instanceof Error ? reason.message : 'Не удалось сохранить настройки');
+    } finally { setSaving(false); }
+  };
+  const collapseNow = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const patch = changedSettings(settings, draft);
+      if (Object.keys(patch).length) await onSave(patch);
+      await window.eva.setCompact(true);
+      setDirty(false);
+      onCancel();
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : 'Не удалось свернуть виджет');
     } finally { setSaving(false); }
   };
   const saveSecret = async (kind: keyof SecretStatus) => {
@@ -260,9 +278,12 @@ function SettingsView({
             <SettingRow title="Поверх всех окон" description="Виджет всегда остаётся видимым">
               <Toggle checked={draft.alwaysOnTop} onChange={v => edit('alwaysOnTop', v)} label="Поверх всех окон"/>
             </SettingRow>
-            <SettingRow title="Компактный виджет" description="Показывать минимальный интерфейс">
+            <SettingRow title="Компактный виджет" description="Вкл.: мини 320×128 • Выкл.: обычный 390×300">
               <Toggle checked={draft.compact} onChange={v => edit('compact', v)} label="Компактный режим"/>
             </SettingRow>
+            <p className="setting-note">После сохранения Ева сразу переключится между двумя размерами виджета. Настройки и диалог открываются отдельно в большом окне.</p>
+            <button className="mini-action" type="button" disabled={saving}
+              onClick={() => void collapseNow()}>Свернуть в виджет сейчас</button>
             <SettingRow title="Запуск вместе с Windows">
               <Toggle checked={draft.startOnLogin} onChange={v => edit('startOnLogin', v)} label="Автозапуск"/>
             </SettingRow>
@@ -585,8 +606,54 @@ export default function App() {
     setSnapshot(await window.eva.getSnapshot());
   };
 
-  return <div className={`app-shell ${state.settings.compact ? 'app-shell--compact' : 'app-shell--expanded'}`}>
-    {state.settings.compact ? <>
+  return <div className={`app-shell app-shell--${state.windowMode}`}>
+    {state.windowMode === 'mini' ? <>
+      <header className="compact-header drag-region">
+        <span className="brand-mark"><AudioLines size={15}/></span>
+        <strong>Ева</strong>
+        <span className={`compact-live ${state.listening && permission === 'granted' ? 'compact-live--on' : ''}`}
+          title={`${status.desc}. ${microphoneLabel}`}>
+          <span/>{status.text}
+        </span>
+        <div className="compact-header__actions no-drag">
+          <button type="button" className="topbar-button" title={state.settings.alwaysOnTop ? 'Открепить окно' : 'Поверх окон'}
+            onClick={() => void action(() => window.eva.setAlwaysOnTop(!state.settings.alwaysOnTop))}>
+            {state.settings.alwaysOnTop ? <Pin size={14}/> : <PinOff size={14}/>}</button>
+          <button type="button" className="topbar-button" title="Настройки" onClick={() => expand('settings')}><Settings2 size={15}/></button>
+          <button type="button" className="topbar-button" title="Скрыть в трей" onClick={() => window.eva?.close()}><X size={15}/></button>
+        </div>
+      </header>
+      <main className="mini-widget-main">
+        <div className="mini-widget-row">
+          <div className="mini-widget-wave" title={status.desc}>
+            <Waveform level={level} phase={phase} mini/>
+          </div>
+          <div className="mini-widget-buttons no-drag">
+            <button type="button" className={`mini-widget-button ${state.listening ? 'mini-widget-button--active' : ''}`}
+              title={state.listening ? 'Выключить микрофон' : 'Включить микрофон'}
+              aria-label={state.listening ? 'Выключить микрофон' : 'Включить микрофон'}
+              onClick={toggleMicrophone}>
+              {state.listening ? <Mic size={17}/> : <MicOff size={17}/>}
+            </button>
+            <button type="button" className="mini-widget-button mini-widget-button--stop"
+              title="Остановить ответ" aria-label="Остановить ответ"
+              disabled={!state.busy && phase !== 'speaking'} onClick={stop}>
+              <Square size={13} fill="currentColor"/>
+            </button>
+            <button type="button" className="mini-widget-button"
+              title="Открыть диалог" aria-label="Открыть диалог"
+              onClick={() => expand('dialog')}><MessageCircle size={17}/></button>
+          </div>
+        </div>
+        <div className="mini-widget-caption" title={state.transcript || status.desc}>
+          {phase === 'error' && state.error ? state.error :
+            state.transcript || (phase === 'ready' ? `Скажи «${state.settings.wakeWord}, привет!»` : status.desc)}
+          {state.listening && state.settings.voiceInterruptEnabled ?
+            <span className={`mini-widget-stop ${state.voiceStopStatus === 'ready' ? 'mini-widget-stop--ready' : ''}`}
+              title={stopRecognizerLabel} aria-label={stopRecognizerLabel}/> : null}
+        </div>
+      </main>
+    </> : state.windowMode === 'standard' ? <>
       <header className="compact-header drag-region">
         <span className="brand-mark"><AudioLines size={19}/></span>
         <strong>Ева</strong>
@@ -594,12 +661,14 @@ export default function App() {
           <span/>{microphoneLabel}
         </span>
         <div className="compact-header__actions no-drag">
-          <button type="button" className="topbar-button" title={state.settings.alwaysOnTop ? 'Открепить окно' : 'Поверх окон'}
+          <button type="button" className="topbar-button"
+            title={state.settings.alwaysOnTop ? 'Открепить окно' : 'Поверх окон'}
             onClick={() => void action(() => window.eva.setAlwaysOnTop(!state.settings.alwaysOnTop))}>
-            {state.settings.alwaysOnTop ? <Pin size={17}/> : <PinOff size={17}/>}</button>
+            {state.settings.alwaysOnTop ? <Pin size={17}/> : <PinOff size={17}/>}
+          </button>
           <button type="button" className="topbar-button" title="Настройки" onClick={() => expand('settings')}><Settings2 size={17}/></button>
           <button type="button" className="topbar-button" title="Свернуть" onClick={() => window.eva?.minimize()}><Minus size={17}/></button>
-          <button type="button" className="topbar-button" title="Скрыть" onClick={() => window.eva?.close()}><X size={17}/></button>
+          <button type="button" className="topbar-button" title="Скрыть в трей" onClick={() => window.eva?.close()}><X size={17}/></button>
         </div>
       </header>
       <main className="widget-main">
@@ -615,9 +684,12 @@ export default function App() {
         </div>
       </main>
       <footer className="widget-controls">
-        <CircleButton title={state.listening ? 'Выключить микрофон' : 'Включить микрофон'} onClick={toggleMicrophone}
-          active={state.listening}>{state.listening ? <Mic size={21}/> : <MicOff size={21}/>}</CircleButton>
-        <CircleButton title="Остановить ответ" onClick={stop} danger disabled={!state.busy && phase !== 'speaking'}><Square size={17} fill="currentColor"/></CircleButton>
+        <CircleButton title={state.listening ? 'Выключить микрофон' : 'Включить микрофон'}
+          onClick={toggleMicrophone} active={state.listening}>
+          {state.listening ? <Mic size={21}/> : <MicOff size={21}/>}
+        </CircleButton>
+        <CircleButton title="Остановить ответ" onClick={stop} danger
+          disabled={!state.busy && phase !== 'speaking'}><Square size={17} fill="currentColor"/></CircleButton>
         <CircleButton title="Развернуть диалог" onClick={() => expand('dialog')}><MessageCircle size={19}/></CircleButton>
         <CircleButton title="Открыть полный журнал" onClick={() => expand('log')}><Maximize2 size={19}/></CircleButton>
       </footer>
@@ -630,7 +702,7 @@ export default function App() {
         <div className="expanded-header__controls no-drag">
           <button className="topbar-button" title="Поверх всех окон" onClick={() => void action(() => window.eva.setAlwaysOnTop(!state.settings.alwaysOnTop))}>
             {state.settings.alwaysOnTop ? <Pin size={17}/> : <PinOff size={17}/>}</button>
-          <button className="topbar-button" title="Компактный виджет" onClick={() => void action(() => window.eva.setCompact(true))}><Minus size={18}/></button>
+          <button className="topbar-button" title="Вернуться к виджету" onClick={() => void action(() => window.eva.setCompact(true))}><Minus size={18}/></button>
           <button className="topbar-button" title="Скрыть в трей" onClick={() => window.eva?.close()}><X size={18}/></button>
         </div>
       </header>
@@ -651,7 +723,7 @@ export default function App() {
             <div><span>Веб-поиск</span><strong>{state.webUsed}/{state.settings.webDailyLimit}</strong></div>
             <div className="progress-track"><span style={{ width: `${Math.min(100, state.webUsed / Math.max(1, state.settings.webDailyLimit) * 100)}%` }}/></div>
           </div>
-          <div className="sidebar__copyright">ЕВА • WINDOWS <span>v0.2.4</span></div>
+          <div className="sidebar__copyright">ЕВА • WINDOWS <span>v0.2.7</span></div>
         </aside>
         {page === 'settings' ? <SettingsView settings={state.settings} secrets={state.secrets}
           onSave={updateSettings} onSecret={mutateSecret} onDeleteSecret={removeSecret}

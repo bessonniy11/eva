@@ -30,6 +30,10 @@ ws.addEventListener('open', () => ws.send(JSON.stringify({
       const s = await window.eva.getSnapshot();
       return { phase: s.phase, listening: s.listening, busy: s.busy,
         error: s.error ?? null, sttUsed: s.sttUsed,
+        savedCompact: s.settings.compact,
+        windowMode: s.windowMode,
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+        layout: document.querySelector('.app-shell')?.className ?? null,
         voiceStopStatus: s.voiceStopStatus ?? null,
         widgetState: document.querySelector('.state-pill')?.textContent?.trim() ?? null,
         voiceStopIndicator: document.querySelector('.voice-stop-indicator')?.textContent?.trim() ?? null,

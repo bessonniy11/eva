@@ -5,6 +5,7 @@ import type {
   Phase,
   SecretStatus,
   Settings,
+  WindowMode,
 } from '../shared/types';
 import { chunkText } from './audio';
 import { ConversationMemory } from './conversation';
@@ -31,7 +32,7 @@ export interface EvaControllerOptions {
   emitSnapshot: (snapshot: AppSnapshot) => void;
   emitPlayback: (id: string, wavBase64: string) => void;
   emitStopPlayback: () => void;
-  setCompact: (compact: boolean) => void;
+  setWindowMode: (mode: WindowMode) => void;
   setAlwaysOnTop: (value: boolean) => void;
   setStartOnLogin: (value: boolean) => void;
 }
@@ -48,6 +49,7 @@ export class EvaController {
   private quotaSttUsed = 0;
   private state: AppSnapshot = {
     settings: { ...DEFAULT_SETTINGS },
+    windowMode: DEFAULT_SETTINGS.compact ? 'mini' : 'standard',
     secrets: { openai: false, yandex: false },
     phase: 'paused',
     listening: false,
@@ -68,6 +70,7 @@ export class EvaController {
 
     const settings = await this.options.settingsStore.get();
     this.state.settings = settings;
+    this.state.windowMode = settings.compact ? 'mini' : 'standard';
     if (settings.saveTranscripts) {
       const history = await this.options.historyStore.load();
       this.state.entries = history.entries;
@@ -316,7 +319,15 @@ export class EvaController {
 
   async setCompact(rawCompact: unknown): Promise<void> {
     if (typeof rawCompact !== 'boolean') throw new Error('compact must be boolean');
-    await this.updateSettings({ compact: rawCompact });
+    // false opens the full dialog/settings temporarily. true returns to the
+    // saved preference: miniature 320x128 OR classic 390x300 widget.
+    const mode: WindowMode = rawCompact
+      ? this.state.settings.compact ? 'mini' : 'standard'
+      : 'expanded';
+    if (this.state.windowMode === mode) return;
+    this.options.setWindowMode(mode);
+    this.state.windowMode = mode;
+    this.publish();
   }
 
   async setAlwaysOnTop(rawValue: unknown): Promise<void> {
@@ -489,7 +500,11 @@ export class EvaController {
   }
 
   private applySettings(settings: Settings, patch?: Partial<Settings>): void {
-    if (!patch || patch.compact !== undefined) this.options.setCompact(settings.compact);
+    if (!patch || patch.compact !== undefined) {
+      const mode: WindowMode = settings.compact ? 'mini' : 'standard';
+      this.options.setWindowMode(mode);
+      this.state.windowMode = mode;
+    }
     if (!patch || patch.alwaysOnTop !== undefined) this.options.setAlwaysOnTop(settings.alwaysOnTop);
     if (!patch || patch.startOnLogin !== undefined) this.options.setStartOnLogin(settings.startOnLogin);
   }

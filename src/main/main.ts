@@ -97,8 +97,8 @@ async function startApplication(): Promise<void> {
         windowController?.window.webContents.send(IPC_CHANNELS.stopPlayback);
       }
     },
-    setCompact(compact) {
-      windowController?.setCompact(compact);
+    setWindowMode(mode) {
+      windowController?.setWindowMode(mode);
     },
     setAlwaysOnTop(value) {
       windowController?.setAlwaysOnTop(value);
