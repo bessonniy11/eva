@@ -14,3 +14,5 @@ bin/
 .voice-stop-build/
 .voice-stop-venv/
 *.spec
+
+website/*.exe
