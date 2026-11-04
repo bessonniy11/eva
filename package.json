@@ -1,0 +1,75 @@
+{
+  "name": "eva-windows",
+  "private": true,
+  "version": "0.2.4",
+  "description": "Ева — голосовой помощник для Windows",
+  "author": "Eva project",
+  "license": "MIT",
+  "main": "dist-electron/main.cjs",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:status": "node scripts/inspect-dev.mjs",
+    "build:web": "vite build",
+    "build:electron": "node scripts/build-electron.mjs",
+    "build:stop": "node scripts/build-stop.mjs",
+    "build": "npm run typecheck && npm run build:web && npm run build:electron",
+    "dist": "npm run build && npm run build:stop && electron-builder --win nsis portable",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.electron.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "lucide-react": "^0.468.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.0",
+    "cross-env": "^7.0.3",
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.24.2",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.5",
+    "vitest": "^2.1.8",
+    "wait-on": "^8.0.1"
+  },
+  "build": {
+    "appId": "io.eva.assistant",
+    "productName": "Ева",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "extraResources": [
+      {
+        "from": "bin/eva-stop.exe",
+        "to": "eva-stop.exe"
+      },
+      {
+        "from": "assets/models/vosk-model-small-ru-0.22",
+        "to": "vosk-model-small-ru-0.22"
+      }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    }
+  }
+}

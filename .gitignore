@@ -1,0 +1,16 @@
+node_modules/
+dist/
+dist-electron/
+release/
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+desktop.ini
+assets/models/
+bin/
+.voice-stop-build/
+.voice-stop-venv/
+*.spec
