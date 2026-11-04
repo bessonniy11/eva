@@ -437,6 +437,10 @@ function SettingsView({
                 placeholder="Опиши характер, юмор, манеру общения, любимые выражения..."/>
             </label>
             <div className="subtle-count">{draft.persona.length} / 12 000 символов</div>
+            <p className="setting-note">Характер меняет манеру общения, но не возможности приложения.
+              Ева общается голосом, показывает текст разговора и может искать информацию
+              в интернете, если поиск включён. Доступ к файлам и программам компьютера,
+              а также приём вложений ей недоступны.</p>
           </FormSection>
         </>}
         {tab === 'secrets' && <>
@@ -772,7 +776,7 @@ export default function App() {
             <div><span>Веб-поиск</span><strong>{state.webUsed}/{state.settings.webDailyLimit}</strong></div>
             <div className="progress-track"><span style={{ width: `${Math.min(100, state.webUsed / Math.max(1, state.settings.webDailyLimit) * 100)}%` }}/></div>
           </div>
-          <div className="sidebar__copyright">ЕВА • WINDOWS <span>v0.3.2</span></div>
+          <div className="sidebar__copyright">ЕВА • WINDOWS <span>v0.3.3</span></div>
         </aside>
         {page === 'settings' ? <SettingsView settings={state.settings} secrets={state.secrets}
           onSave={updateSettings} onSecret={mutateSecret} onDeleteSecret={removeSecret}

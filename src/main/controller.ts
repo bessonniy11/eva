@@ -400,6 +400,7 @@ export class EvaController {
         timezone: this.state.settings.timezone,
         city: this.state.settings.city,
         enableWebSearch: wantsFreshWeb,
+        webSearchConfigured: this.state.settings.webEnabled,
         history: this.conversation.messages(),
         includeFaceEmotion: this.state.settings.visualizer === 'face' &&
           this.state.settings.autoFaceEmotion,

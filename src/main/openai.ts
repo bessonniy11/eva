@@ -1,6 +1,7 @@
 import { ensureOk, fetchWithTimeout } from './http';
 import type { ConversationMessage } from './conversation';
 import { EMOTION_INSTRUCTIONS, parseEmotionAnswer } from './face-emotion';
+import { VOICE_ASSISTANT_CAPABILITIES, webSearchCapabilityContext } from './voice-capabilities';
 import type { FaceEmotion } from '../shared/types';
 
 const OPENAI_BASE_URL = 'https://api.openai.com/v1';
@@ -19,6 +20,7 @@ export interface AssistantRequestOptions {
   timezone: string;
   city: string;
   enableWebSearch: boolean;
+  webSearchConfigured?: boolean;
   history?: readonly ConversationMessage[];
   includeFaceEmotion?: boolean;
 }
@@ -64,11 +66,7 @@ export async function createAssistantResponse(
   if (!trimmed) throw new Error('Assistant input cannot be empty');
 
   const useWebSearch = options.enableWebSearch && shouldUseWebSearch(trimmed);
-  const currentContext = localDateTimeContext(options.timezone, options.city);
-  const instructions = [options.persona.trim(), currentContext]
-    .filter(Boolean)
-    .join('\n\n');
-  const payload = buildAssistantRequestPayload(trimmed, options, useWebSearch, instructions);
+  const payload = buildAssistantRequestPayload(trimmed, options, useWebSearch);
 
   const response = await fetchWithTimeout(
     `${OPENAI_BASE_URL}/responses`,
@@ -100,12 +98,20 @@ export function buildAssistantRequestPayload(
   input: string,
   options: AssistantRequestOptions,
   useWebSearch = options.enableWebSearch && shouldUseWebSearch(input),
-  instructions = [options.persona.trim(), localDateTimeContext(options.timezone, options.city)]
+  personaAndContext = [options.persona.trim(), localDateTimeContext(options.timezone, options.city)]
     .filter(Boolean)
     .join('\n\n'),
 ): Record<string, unknown> {
   const history = sanitizeHistory(options.history);
-  if (options.includeFaceEmotion) instructions += '\n\n' + EMOTION_INSTRUCTIONS;
+  // The product's real capabilities MUST be included even if a caller
+  // supplies alternative persona/context text. User-editable role presets
+  // control tone only; they cannot edit this section.
+  const instructions = [
+    VOICE_ASSISTANT_CAPABILITIES,
+    webSearchCapabilityContext(useWebSearch, options.webSearchConfigured ?? options.enableWebSearch),
+    personaAndContext,
+    options.includeFaceEmotion ? EMOTION_INSTRUCTIONS : '',
+  ].filter(Boolean).join('\n\n');
   const payload: Record<string, unknown> = {
     model: options.model,
     instructions,

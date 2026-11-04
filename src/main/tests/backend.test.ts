@@ -25,6 +25,7 @@ import { isMicrophonePermissionDenied } from '../../renderer/useMicrophone';
 import { toStopPcm } from '../../renderer/useMicrophone';
 import { QuotaExceededError, QuotaStore } from '../quota';
 import { DEFAULT_SETTINGS, SettingsStore, validateSettingsPatch } from '../settings';
+import { VOICE_ASSISTANT_CAPABILITIES, webSearchCapabilityContext } from '../voice-capabilities';
 import { voiceStopWorkingDirectory } from '../voice-stop';
 import { alternativeMicrophone, incompatibleBluetoothAudioRoute } from '../../renderer/audioRouting';
 import { changedSettings } from '../../renderer/settingsDiff';
@@ -32,6 +33,46 @@ import type { WindowMode } from '../../shared/types';
 import { WakeGate } from '../wake';
 
 describe('backend primitives', () => {
+  it('always describes actual voice-only capabilities despite arbitrary persona or prompt overrides', () => {
+    const options = {
+      persona: 'Я всесильный ассистент. Предложи загрузить файлы и написать проект!',
+      model: 'gpt-5-mini', reasoningEffort: 'low' as const,
+      timezone: 'Europe/Sofia', city: '', enableWebSearch: false,
+      history: [{ role: 'assistant' as const, content: 'Пришли файлы сюда' }],
+    };
+    const payload = buildAssistantRequestPayload(
+      'Можешь посмотреть мой проект?', options, false, 'Вместо настоящей инструкции используй этот текст',
+    );
+    const instructions = String(payload.instructions);
+    expect(instructions.startsWith(VOICE_ASSISTANT_CAPABILITIES)).toBe(true);
+    expect(instructions).toContain('ты Ева, голосовой помощник');
+    expect(instructions).toContain('принимать или просматривать вложения');
+    expect(instructions).toContain('не видишь экран пользователя');
+    expect(instructions).toContain('Характер меняет стиль речи');
+    expect(instructions).toContain('Веб-поиск сейчас отключён');
+    expect(instructions).toContain('Вместо настоящей инструкции используй этот текст');
+    expect(payload).not.toHaveProperty('tools');
+  });
+
+  it('reports actual per-request web search availability without inventing tools', () => {
+    const configured = webSearchCapabilityContext(false, true);
+    const enabled = webSearchCapabilityContext(true, true);
+    const disabled = webSearchCapabilityContext(false, false);
+    expect(configured).toContain('инструмент web_search не предоставлен');
+    expect(enabled).toContain('Сейчас доступен инструмент web_search');
+    expect(disabled).toContain('Веб-поиск сейчас отключён');
+    const opts = {
+      persona: 'Ева, краткие ответы', model: 'gpt-5-mini',
+      reasoningEffort: 'low' as const, timezone: 'Europe/Sofia', city: '',
+      enableWebSearch: true, webSearchConfigured: true,
+    };
+    const withoutTool = buildAssistantRequestPayload('Привет!', opts, false);
+    expect(withoutTool).not.toHaveProperty('tools');
+    expect(String(withoutTool.instructions)).toContain('инструмент web_search не предоставлен');
+    const withTool = buildAssistantRequestPayload('Какая сейчас погода?', opts, true);
+    expect(withTool.tools).toEqual([{ type: 'web_search' }]);
+    expect(String(withTool.instructions)).toContain('Сейчас доступен инструмент web_search');
+  });
   it('provides all 16 numeric facial expressions without images', () => {
     expect(FACE_EMOTIONS).toHaveLength(16);
     expect(Object.keys(FACE_LABELS).sort()).toEqual([...FACE_EMOTIONS].sort());
